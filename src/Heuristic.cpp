@@ -11,6 +11,7 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <sstream>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -18,6 +19,9 @@
 #endif
 #include <windows.h>
 #include <tlhelp32.h>
+#include <wintrust.h>
+#include <softpub.h>
+#include <wincrypt.h>
 #endif
 
 namespace {
@@ -46,7 +50,7 @@ int calculateEntropy(const std::vector<unsigned char>& bytes) {
         const double p = static_cast<double>(count) / static_cast<double>(bytes.size());
         entropy -= p * (std::log(p) / std::log(2.0));
     }
-    return static_cast<int>(entropy * 100.0); // hundredths of a bit per byte
+    return static_cast<int>(entropy * 100.0);
 }
 
 std::string riskName(int score) {
@@ -83,6 +87,84 @@ std::filesystem::path processPath(DWORD pid) {
     }
     CloseHandle(process);
     return result;
+}
+
+struct AuthenticodeInfo {
+    bool valid = false;
+    std::string signer;
+};
+
+std::string wideToUtf8(const std::wstring& value) {
+    if (value.empty()) return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, value.data(),
+        static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0) return {};
+    std::string result(static_cast<std::size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+        result.data(), size, nullptr, nullptr);
+    return result;
+}
+
+AuthenticodeInfo verifyAuthenticode(const std::filesystem::path& path) {
+    AuthenticodeInfo info;
+    WINTRUST_FILE_INFO fileInfo{};
+    fileInfo.cbStruct = sizeof(fileInfo);
+    const std::wstring pathString = path.wstring();
+    fileInfo.pcwszFilePath = pathString.c_str();
+
+    WINTRUST_DATA trustData{};
+    trustData.cbStruct = sizeof(trustData);
+    trustData.dwUIChoice = WTD_UI_NONE;
+    trustData.fdwRevocationChecks = WTD_REVOKE_NONE;
+    trustData.dwUnionChoice = WTD_CHOICE_FILE;
+    trustData.pFile = &fileInfo;
+    trustData.dwStateAction = WTD_STATEACTION_VERIFY;
+    trustData.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+
+    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(nullptr, &policy, &trustData);
+    info.valid = (status == ERROR_SUCCESS);
+    trustData.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(nullptr, &policy, &trustData);
+    if (!info.valid) return info;
+
+    HCERTSTORE store = nullptr;
+    HCRYPTMSG message = nullptr;
+    DWORD encoding = 0, contentType = 0, formatType = 0;
+    if (CryptQueryObject(CERT_QUERY_OBJECT_FILE, pathString.c_str(),
+            CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+            CERT_QUERY_FORMAT_FLAG_BINARY, 0, &encoding, &contentType,
+            &formatType, &store, &message, nullptr)) {
+        DWORD signerSize = 0;
+        if (CryptMsgGetParam(message, CMSG_SIGNER_INFO_PARAM, 0, nullptr, &signerSize)) {
+            std::vector<unsigned char> signerBuffer(signerSize);
+            if (CryptMsgGetParam(message, CMSG_SIGNER_INFO_PARAM, 0,
+                    signerBuffer.data(), &signerSize)) {
+                auto* signerInfo = reinterpret_cast<CMSG_SIGNER_INFO*>(signerBuffer.data());
+                CERT_INFO certInfo{};
+                certInfo.Issuer = signerInfo->Issuer;
+                certInfo.SerialNumber = signerInfo->SerialNumber;
+                PCCERT_CONTEXT cert = CertFindCertificateInStore(store,
+                    X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0,
+                    CERT_FIND_SUBJECT_CERT, &certInfo, nullptr);
+                if (cert) {
+                    const DWORD chars = CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+                        0, nullptr, nullptr, 0);
+                    if (chars > 1) {
+                        std::wstring name(chars, L'\0');
+                        CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0,
+                            nullptr, name.data(), chars);
+                        if (!name.empty() && name.back() == L'\0') name.pop_back();
+                        info.signer = wideToUtf8(name);
+                    }
+                    CertFreeCertificateContext(cert);
+                }
+            }
+        }
+    }
+    if (message) CryptMsgClose(message);
+    if (store) CertCloseStore(store, 0);
+    return info;
 }
 #endif
 
@@ -122,7 +204,9 @@ HeuristicFinding HeuristicAnalyzer::analyzeFile(const std::filesystem::path& pat
     }
 
     const auto extension = lower(path.extension().string());
-    if (hasExtension(path)) addReason(finding, 1, "тип файла допускает исполнение кода: " + extension);
+    const bool executableType = hasExtension(path);
+    if (executableType)
+        finding.reasons.push_back("Информационный признак: тип файла допускает исполнение кода (" + extension + "); баллы не начисляются.");
 
     std::ifstream input(path, std::ios::binary);
     if (!input) {
@@ -131,7 +215,6 @@ HeuristicFinding HeuristicAnalyzer::analyzeFile(const std::filesystem::path& pat
         return finding;
     }
 
-    // A bounded sample keeps analysis predictable for very large files.
     constexpr std::size_t MAX_SAMPLE = 4U * 1024U * 1024U;
     std::vector<unsigned char> bytes(MAX_SAMPLE);
     input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -141,35 +224,47 @@ HeuristicFinding HeuristicAnalyzer::analyzeFile(const std::filesystem::path& pat
         return finding;
     }
 
+    const bool isPe = bytes.size() >= 2 && bytes[0] == 'M' && bytes[1] == 'Z';
+    bool validPe = false;
+    if (isPe) {
+        finding.reasons.push_back("Информационный признак: обнаружен заголовок MZ; баллы не начисляются.");
+        if (bytes.size() >= 0x40) {
+            const auto peOffset = static_cast<std::size_t>(bytes[0x3c]) |
+                (static_cast<std::size_t>(bytes[0x3d]) << 8U) |
+                (static_cast<std::size_t>(bytes[0x3e]) << 16U) |
+                (static_cast<std::size_t>(bytes[0x3f]) << 24U);
+            validPe = peOffset + 4 <= bytes.size() && bytes[peOffset] == 'P' &&
+                bytes[peOffset + 1] == 'E' && bytes[peOffset + 2] == 0 && bytes[peOffset + 3] == 0;
+        }
+        if (validPe) finding.reasons.push_back("Информационный признак: структура PE подтверждена; баллы не начисляются.");
+        else addReason(finding, 2, "MZ-заголовок присутствует, но корректная структура PE не подтверждена");
+    }
+
     const std::string content(bytes.begin(), bytes.end());
     const std::string text = lower(content);
-    const bool isPe = bytes.size() >= 2 && bytes[0] == 'M' && bytes[1] == 'Z';
-    if (isPe) {
-        addReason(finding, 1, "обнаружен заголовок исполняемого PE-файла (MZ)");
-        const auto peOffset = bytes.size() >= 0x40
-            ? static_cast<std::size_t>(bytes[0x3c]) |
-              (static_cast<std::size_t>(bytes[0x3d]) << 8U) |
-              (static_cast<std::size_t>(bytes[0x3e]) << 16U) |
-              (static_cast<std::size_t>(bytes[0x3f]) << 24U) : bytes.size();
-        if (peOffset + 4 <= bytes.size() && bytes[peOffset] == 'P' && bytes[peOffset + 1] == 'E' &&
-            bytes[peOffset + 2] == 0 && bytes[peOffset + 3] == 0) {
-            addReason(finding, 1, "подтверждена структура PE");
-        }
-    }
+    const bool hasVirtualAlloc = text.find("virtualalloc") != std::string::npos;
+    const bool hasWriteProcessMemory = text.find("writeprocessmemory") != std::string::npos;
+    const bool hasCreateRemoteThread = text.find("createremotethread") != std::string::npos;
+
+    // API names alone are weak indicators. Correlated process-injection indicators
+    // receive a separate synergy score, rather than treating every import as malware.
+    if (hasVirtualAlloc) addReason(finding, 1, "обнаружена ссылка на VirtualAlloc (слабый индикатор управления памятью)");
+    if (hasWriteProcessMemory) addReason(finding, 2, "обнаружена ссылка на WriteProcessMemory (возможна запись в память другого процесса)");
+    if (hasCreateRemoteThread) addReason(finding, 2, "обнаружена ссылка на CreateRemoteThread (возможен запуск потока в другом процессе)");
+    if (hasWriteProcessMemory && hasCreateRemoteThread)
+        addReason(finding, 2, "коррелированная комбинация API межпроцессного воздействия");
+    if (hasVirtualAlloc && hasWriteProcessMemory && hasCreateRemoteThread)
+        addReason(finding, 1, "совместное присутствие трёх индикаторов, характерных для техники внедрения кода");
 
     struct Marker { const char* value; int points; const char* description; };
     static const Marker markers[] = {
-        {"virtualalloc", 2, "строка API VirtualAlloc (выделение памяти с правами исполнения возможно)"},
-        {"writeprocessmemory", 3, "строка API WriteProcessMemory (запись в память другого процесса)"},
-        {"createremotethread", 3, "строка API CreateRemoteThread (создание потока в другом процессе)"},
-        {"winhttp", 1, "использование WinHTTP"},
-        {"urldownloadtofile", 2, "строка API загрузки файла из сети"},
-        {"powershell -enc", 3, "команда PowerShell с encoded command"},
-        {"frombase64string", 2, "декодирование Base64 в .NET/PowerShell"},
-        {"schtasks", 2, "упоминание планировщика задач Windows"},
-        {"\\currentversion\\run", 2, "изменение ключей автозапуска реестра"},
-        {"cmd.exe /c", 1, "запуск командной оболочки с командой"},
-        {"rundll32", 1, "использование системного загрузчика DLL"}
+        {"urldownloadtofile", 1, "обнаружена ссылка на API загрузки файла из сети"},
+        {"powershell -enc", 2, "обнаружена команда PowerShell с encoded command"},
+        {"frombase64string", 1, "обнаружено декодирование Base64"},
+        {"schtasks", 1, "обнаружено обращение к планировщику задач Windows"},
+        {"\\currentversion\\run", 1, "обнаружена строка ключа автозапуска реестра"},
+        {"cmd.exe /c", 1, "обнаружен запуск командной оболочки с командой"},
+        {"rundll32", 1, "обнаружена ссылка на системный загрузчик DLL"}
     };
     for (const auto& marker : markers) {
         if (text.find(marker.value) != std::string::npos)
@@ -177,14 +272,42 @@ HeuristicFinding HeuristicAnalyzer::analyzeFile(const std::filesystem::path& pat
     }
 
     const int entropy = calculateEntropy(bytes);
-    if (entropy >= 720) addReason(finding, 2, "высокая энтропия образца (" + std::to_string(entropy / 100.0) + ") — возможное сжатие или шифрование");
+    if (isPe && entropy >= 750)
+        addReason(finding, 1, "повышенная энтропия PE-образца (" + std::to_string(entropy / 100.0) + "); возможны упаковка или сжатие");
 
     const auto fullPath = lower(pathToUtf8(path));
     if (fullPath.find("\\temp\\") != std::string::npos ||
         fullPath.find("/tmp/") != std::string::npos ||
-        fullPath.find("\\appdata\\local\\temp\\") != std::string::npos) {
+        fullPath.find("\\appdata\\local\\temp\\") != std::string::npos)
         addReason(finding, 1, "файл расположен во временном каталоге");
+
+#ifdef _WIN32
+    if (isPe) {
+        const auto signature = verifyAuthenticode(path);
+        if (signature.valid) {
+            finding.signatureStatus = "ПОДПИСЬ ДЕЙСТВИТЕЛЬНА";
+            finding.signer = signature.signer;
+            const auto signerLower = lower(signature.signer);
+            finding.trustedMicrosoftPublisher = (signerLower == "microsoft corporation" || signerLower == "microsoft windows");
+            finding.reasons.push_back("Authenticode: цифровая подпись действительна; издатель: " +
+                (signature.signer.empty() ? std::string("не удалось определить") : signature.signer) + ".");
+            if (finding.trustedMicrosoftPublisher) {
+                const int reduction = (hasWriteProcessMemory && hasCreateRemoteThread) ? 3 : 2;
+                const int before = finding.riskScore;
+                finding.riskScore = (std::max)(0, finding.riskScore - reduction);
+                finding.reasons.push_back("Контекст доверия: действительная подпись издателя Microsoft; оценка снижена на " +
+                    std::to_string(before - finding.riskScore) + " балл(ов). Подпись не отменяет проверку поведенческих индикаторов.");
+            } else {
+                finding.reasons.push_back("Подпись действительна, но издатель не входит во встроенный список доверенных издателей; автоматическое снижение риска не применяется.");
+            }
+        } else {
+            finding.signatureStatus = "НЕТ ДЕЙСТВИТЕЛЬНОЙ ПОДПИСИ";
+            finding.reasons.push_back("Authenticode: действительная доверенная подпись не подтверждена; это не является самостоятельным доказательством вредоносности.");
+        }
     }
+#else
+    if (isPe) finding.signatureStatus = "ПРОВЕРКА ДОСТУПНА ТОЛЬКО В WINDOWS";
+#endif
 
     finding.riskLevel = riskName(finding.riskScore);
     return finding;
@@ -238,7 +361,7 @@ HeuristicScanResult HeuristicAnalyzer::analyzeRunningProcesses() const {
     if (Process32FirstW(snapshotHandle, &entry)) {
         do {
             const auto executable = processPath(entry.th32ProcessID);
-            if (executable.empty()) continue; // protected/system process or access denied
+            if (executable.empty()) continue;
             auto finding = analyzeFile(executable);
             ++result.scannedFiles;
             if (finding.riskScore >= 4) {
@@ -293,7 +416,10 @@ void printHeuristicResult(const HeuristicScanResult& result) {
     for (const auto& finding : result.findings) {
         std::cout << "\nОбъект: " << pathToUtf8(finding.path)
                   << "\nУровень риска: " << finding.riskLevel
-                  << "\nСуммарный балл: " << finding.riskScore << '\n';
+                  << "\nСуммарный балл: " << finding.riskScore
+                  << "\nЦифровая подпись: " << finding.signatureStatus;
+        if (!finding.signer.empty()) std::cout << "\nИздатель: " << finding.signer;
+        std::cout << '\n';
         for (const auto& reason : finding.reasons) std::cout << "  - " << reason << '\n';
     }
     for (const auto& error : result.errors) std::cout << "[!] " << error << '\n';

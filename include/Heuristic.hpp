@@ -12,6 +12,9 @@ struct HeuristicFinding {
     std::filesystem::path path;
     int riskScore = 0;
     std::string riskLevel;
+    std::string signatureStatus = "НЕ ПРОВЕРЕНА";
+    std::string signer;
+    bool trustedMicrosoftPublisher = false;
     std::vector<std::string> reasons;
 };
 

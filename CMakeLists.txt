@@ -12,10 +12,19 @@ add_executable(Krysoboy
 )
 target_include_directories(Krysoboy PRIVATE include)
 
+if(WIN32)
+    target_link_libraries(Krysoboy PRIVATE wintrust crypt32)
+endif()
+
 if(MSVC)
     target_compile_options(Krysoboy PRIVATE /W4 /permissive- /utf-8)
 else()
     target_compile_options(Krysoboy PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-configure_file(signatures.db signatures.db COPYONLY)
+# Copy the sample signature database to the build directory.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/signatures.db")
+    configure_file(signatures.db signatures.db COPYONLY)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/signatures.db.example")
+    configure_file(signatures.db.example signatures.db COPYONLY)
+endif()
