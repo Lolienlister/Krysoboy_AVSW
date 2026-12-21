@@ -207,8 +207,9 @@ void inspectTransport(CaptureSummary& summary,
                       const std::string& sourceIp,
                       const std::string& destinationIp,
                       unsigned int ipProtocol,
-                      std::size_t packetBytes) {
-    if (offset > endOffset || endOffset > packetBytes) return;
+                      std::size_t capturedFrameLength,
+                      std::size_t wireLength) {
+    if (offset > endOffset || endOffset > capturedFrameLength) return;
     const std::size_t available = endOffset - offset;
 
     if (ipProtocol == 6U) { // TCP
@@ -222,7 +223,7 @@ void inspectTransport(CaptureSummary& summary,
         ++summary.tcpPackets;
         const Endpoint source{sourceIp, sourcePort};
         const Endpoint destination{destinationIp, destinationPort};
-        addFlow(summary, "TCP", source, destination, packetBytes);
+        addFlow(summary, "TCP", source, destination, wireLength);
 
         const unsigned char flags = packet[offset + 13];
         const bool syn = (flags & 0x02U) != 0;
@@ -241,7 +242,7 @@ void inspectTransport(CaptureSummary& summary,
             if (ack) sample << " ACK";
             if ((flags & 0x01U) != 0) sample << " FIN";
             if ((flags & 0x04U) != 0) sample << " RST";
-            sample << " len=" << packetBytes;
+            sample << " len=" << wireLength;
             summary.packetSamples.push_back(sample.str());
         }
     } else if (ipProtocol == 17U) { // UDP
@@ -255,7 +256,7 @@ void inspectTransport(CaptureSummary& summary,
         ++summary.udpPacketsBySource[sourceIp];
         const Endpoint source{sourceIp, sourcePort};
         const Endpoint destination{destinationIp, destinationPort};
-        addFlow(summary, "UDP", source, destination, packetBytes);
+        addFlow(summary, "UDP", source, destination, wireLength);
 
         const std::size_t datagramLength = (std::min)(
             available, static_cast<std::size_t>(udpLength));
@@ -267,7 +268,7 @@ void inspectTransport(CaptureSummary& summary,
         if (summary.packetSamples.size() < 20) {
             std::ostringstream sample;
             sample << "UDP " << endpointText(source) << " -> "
-                   << endpointText(destination) << " len=" << packetBytes;
+                   << endpointText(destination) << " len=" << wireLength;
             summary.packetSamples.push_back(sample.str());
         }
     } else {
@@ -276,7 +277,7 @@ void inspectTransport(CaptureSummary& summary,
 }
 
 void inspectIpv4(CaptureSummary& summary, const unsigned char* packet,
-                 std::size_t capturedLength, std::size_t ipOffset) {
+                 std::size_t capturedLength, std::size_t ipOffset, std::size_t wireLength) {
     if (ipOffset > capturedLength || capturedLength - ipOffset < 20) return;
     const unsigned int version = packet[ipOffset] >> 4U;
     const unsigned int headerLength =
@@ -300,7 +301,7 @@ void inspectIpv4(CaptureSummary& summary, const unsigned char* packet,
     ++summary.ipv4Packets;
 
     inspectTransport(summary, packet, transportOffset, endOffset,
-                     sourceIp, destinationIp, packet[ipOffset + 9], capturedLength);
+                     sourceIp, destinationIp, packet[ipOffset + 9], capturedLength, wireLength);
 }
 
 void inspectIpv6(CaptureSummary& summary, const unsigned char* packet,
@@ -348,7 +349,7 @@ void inspectIpv6(CaptureSummary& summary, const unsigned char* packet,
     }
 
     inspectTransport(summary, packet, cursor, endOffset, sourceIp,
-                     destinationIp, nextHeader, capturedLength);
+                     destinationIp, nextHeader, capturedLength, wireLength);
 }
 
 void inspectPacket(CaptureSummary& summary, const unsigned char* packet,
@@ -375,9 +376,9 @@ void inspectPacket(CaptureSummary& summary, const unsigned char* packet,
     if (etherType == 0x0806U) {
         ++summary.arpPackets;
     } else if (etherType == 0x0800U) {
-        inspectIpv4(summary, packet, capturedLength, offset);
+        inspectIpv4(summary, packet, capturedLength, offset, wireLength);
     } else if (etherType == 0x86DDU) {
-        inspectIpv6(summary, packet, capturedLength, offset);
+        inspectIpv6(summary, packet, capturedLength, offset, wireLength);
     } else {
         ++summary.otherPackets;
     }
