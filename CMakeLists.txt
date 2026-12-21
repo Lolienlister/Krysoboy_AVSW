@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(KrysoboySignatureModule LANGUAGES CXX)
+project(KrysoboyAVSW LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,11 +9,60 @@ add_executable(Krysoboy
     src/main.cpp
     src/Signature.cpp
     src/Heuristic.cpp
+    src/Network.cpp
 )
 target_include_directories(Krysoboy PRIVATE include)
 
 if(WIN32)
     target_link_libraries(Krysoboy PRIVATE wintrust crypt32)
+
+    option(KRYSOBOY_ENABLE_NPCAP "Enable live packet capture through Npcap" ON)
+    set(NPCAP_SDK_ROOT "" CACHE PATH "Root directory of the Npcap SDK (for example C:/WpdPack)")
+
+    if(KRYSOBOY_ENABLE_NPCAP)
+        find_path(NPCAP_INCLUDE_DIR
+            NAMES pcap.h
+            HINTS
+                "${NPCAP_SDK_ROOT}/Include"
+                "$ENV{NPCAP_SDK_ROOT}/Include"
+                "C:/WpdPack/Include"
+                "C:/Program Files/Npcap/SDK/Include"
+        )
+        find_library(NPCAP_WPCAP_LIBRARY
+            NAMES wpcap
+            HINTS
+                "${NPCAP_SDK_ROOT}/Lib/x64"
+                "${NPCAP_SDK_ROOT}/Lib"
+                "$ENV{NPCAP_SDK_ROOT}/Lib/x64"
+                "C:/WpdPack/Lib/x64"
+                "C:/WpdPack/Lib"
+        )
+        find_library(NPCAP_PACKET_LIBRARY
+            NAMES Packet
+            HINTS
+                "${NPCAP_SDK_ROOT}/Lib/x64"
+                "${NPCAP_SDK_ROOT}/Lib"
+                "$ENV{NPCAP_SDK_ROOT}/Lib/x64"
+                "C:/WpdPack/Lib/x64"
+                "C:/WpdPack/Lib"
+        )
+
+        if(NPCAP_INCLUDE_DIR AND NPCAP_WPCAP_LIBRARY AND NPCAP_PACKET_LIBRARY)
+            target_include_directories(Krysoboy PRIVATE "${NPCAP_INCLUDE_DIR}")
+            target_link_libraries(Krysoboy PRIVATE
+                "${NPCAP_WPCAP_LIBRARY}"
+                "${NPCAP_PACKET_LIBRARY}"
+                ws2_32
+            )
+            target_compile_definitions(Krysoboy PRIVATE KRYSOBOY_WITH_PCAP=1)
+            message(STATUS "Krysoboy network capture: Npcap enabled")
+        else()
+            message(WARNING
+                "Npcap SDK not found. Krysoboy will build, but live network capture "
+                "will be disabled. Set -DNPCAP_SDK_ROOT=<Npcap SDK root>."
+            )
+        endif()
+    endif()
 endif()
 
 if(MSVC)
