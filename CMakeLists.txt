@@ -55,6 +55,10 @@ if(WIN32)
                 ws2_32
             )
             target_compile_definitions(Krysoboy PRIVATE KRYSOBOY_WITH_PCAP=1)
+            if(MSVC)
+                target_link_options(Krysoboy PRIVATE "/DELAYLOAD:wpcap.dll")
+                target_link_libraries(Krysoboy PRIVATE delayimp)
+            endif()
             message(STATUS "Krysoboy network capture: Npcap enabled")
         else()
             message(WARNING
