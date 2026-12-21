@@ -1,5 +1,6 @@
 #include "Signature.hpp"
 #include "Heuristic.hpp"
+#include "Network.hpp"
 #include <clocale>
 #include <filesystem>
 #include <iostream>
@@ -107,6 +108,7 @@ int main() {
                   << "========================================\n"
                   << "1. Сигнатурный анализ\n"
                   << "2. Эвристический анализ\n"
+                  << "3. Анализ сетевого трафика\n"
                   << "0. Выход\n"
                   << "Выберите режим: ";
         int choice = -1;
@@ -121,6 +123,7 @@ int main() {
         switch (choice) {
         case 1: runSignatureModule(); break;
         case 2: runHeuristicModule(); break;
+        case 3: krysoboy::runNetworkAnalysis(); break;
         case 0: std::cout << "Завершение работы «Крысобой».\n"; return 0;
         default: std::cout << "Неверный пункт меню.\n"; break;
         }
