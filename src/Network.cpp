@@ -15,6 +15,12 @@
 #include <vector>
 
 #ifdef KRYSOBOY_WITH_PCAP
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#endif
 #include <pcap.h>
 #endif
 
@@ -34,6 +40,18 @@ void printNpcapUnavailable() {
 }
 
 #else
+
+#ifdef _WIN32
+bool prepareNpcapDllPath() {
+    wchar_t systemDirectory[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryW(systemDirectory, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return false;
+
+    std::wstring npcapDirectory(systemDirectory, length);
+    npcapDirectory += L"\\Npcap";
+    return SetDllDirectoryW(npcapDirectory.c_str()) != FALSE;
+}
+#endif
 
 std::uint16_t readBe16(const unsigned char* data) {
     return static_cast<std::uint16_t>(
@@ -510,6 +528,12 @@ bool readInteger(const std::string& prompt, int minimum, int maximum,
 }
 
 void runCapture() {
+#ifdef _WIN32
+    if (!prepareNpcapDllPath()) {
+        std::cout << "[!] Не удалось добавить стандартный каталог Npcap в поиск DLL. "
+                     "Если захват не запустится, проверьте установку Npcap.\n";
+    }
+#endif
     char errorBuffer[PCAP_ERRBUF_SIZE]{};
     pcap_if_t* devices = nullptr;
     if (pcap_findalldevs(&devices, errorBuffer) == -1) {
