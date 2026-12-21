@@ -384,7 +384,7 @@ void inspectPacket(CaptureSummary& summary, const unsigned char* packet,
     }
 }
 
-void printFindings(const CaptureSummary& summary) {
+void printFindings(const CaptureSummary& summary, int durationSeconds) {
     std::size_t findings = 0;
 
     for (const auto& entry : summary.synPortsBySource) {
@@ -418,12 +418,15 @@ void printFindings(const CaptureSummary& summary) {
         }
     }
 
+    const auto minimumUdpPackets = static_cast<std::uint64_t>(durationSeconds) * 250U;
     for (const auto& entry : summary.udpPacketsBySource) {
-        if (entry.second >= 1500) {
+        if (entry.second >= minimumUdpPackets) {
             ++findings;
             std::cout << "[ВЫСОКАЯ UDP-АКТИВНОСТЬ] Источник "
-                      << entry.first << " отправил/получил в наблюдаемом потоке "
-                      << entry.second << " UDP-пакетов.\n";
+                      << entry.first << ": за период захвата зафиксировано "
+                      << entry.second << " UDP-пакетов (примерно "
+                      << (entry.second / static_cast<std::uint64_t>((std::max)(1, durationSeconds)))
+                      << " пакетов/с).\n";
         }
     }
 
@@ -435,7 +438,7 @@ void printFindings(const CaptureSummary& summary) {
         << "и высокая UDP-активность встречаются и в легитимных сценариях.\n";
 }
 
-void printSummary(const CaptureSummary& summary) {
+void printSummary(const CaptureSummary& summary, int durationSeconds) {
     std::cout << "\n========== СВОДКА СЕТЕВОГО АНАЛИЗА ==========\n"
               << "Перехвачено пакетов: " << summary.packets << '\n'
               << "Объём пакетов на линии: " << summary.wireBytes << " байт\n"
@@ -477,7 +480,7 @@ void printSummary(const CaptureSummary& summary) {
     }
 
     std::cout << "\n========== ЭВРИСТИЧЕСКИЕ СЕТЕВЫЕ ПРИЗНАКИ ==========\n";
-    printFindings(summary);
+    printFindings(summary, durationSeconds);
     std::cout << "===============================================\n";
 }
 
@@ -531,7 +534,8 @@ void runCapture() {
 
     std::cout << "\nДоступные интерфейсы:\n";
     for (std::size_t i = 0; i < interfaces.size(); ++i)
-        std::cout << "  " << (i + 1) << ". " << interfaces[i].second << '\n';
+        std::cout << "  " << (i + 1) << ". " << interfaces[i].second
+                  << " [" << interfaces[i].first << "]\n";
 
     int selected = 0;
     if (!readInteger("Выберите интерфейс: ", 1,
@@ -608,7 +612,7 @@ void runCapture() {
         std::cout << "Статистика Npcap: получено=" << captureStats.ps_recv
                   << ", потеряно в буфере=" << captureStats.ps_drop << '\n';
 
-    printSummary(summary);
+    printSummary(summary, durationSeconds);
 }
 
 #endif // KRYSOBOY_WITH_PCAP
