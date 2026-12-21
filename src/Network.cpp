@@ -305,7 +305,7 @@ void inspectIpv4(CaptureSummary& summary, const unsigned char* packet,
 }
 
 void inspectIpv6(CaptureSummary& summary, const unsigned char* packet,
-                 std::size_t capturedLength, std::size_t ipOffset) {
+                 std::size_t capturedLength, std::size_t ipOffset, std::size_t wireLength) {
     if (ipOffset > capturedLength || capturedLength - ipOffset < 40) return;
     if ((packet[ipOffset] >> 4U) != 6U) return;
 
