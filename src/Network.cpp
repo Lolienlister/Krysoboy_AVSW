@@ -577,7 +577,7 @@ void runCapture() {
     const auto duration = std::chrono::seconds(durationSeconds);
 
     while (std::chrono::steady_clock::now() - started < duration) {
-        pcap_pkthdr* packetHeader = nullptr;
+        struct pcap_pkthdr* packetHeader = nullptr;
         const u_char* packetData = nullptr;
         const int status = pcap_next_ex(handle, &packetHeader, &packetData);
 
@@ -596,7 +596,7 @@ void runCapture() {
         }
     }
 
-    pcap_stat captureStats{};
+    struct pcap_stat captureStats{};
     const bool hasStats = pcap_stats(handle, &captureStats) == 0;
     pcap_close(handle);
 
