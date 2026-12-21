@@ -37,21 +37,10 @@ if(WIN32)
                 "C:/WpdPack/Lib/x64"
                 "C:/WpdPack/Lib"
         )
-        find_library(NPCAP_PACKET_LIBRARY
-            NAMES Packet
-            HINTS
-                "${NPCAP_SDK_ROOT}/Lib/x64"
-                "${NPCAP_SDK_ROOT}/Lib"
-                "$ENV{NPCAP_SDK_ROOT}/Lib/x64"
-                "C:/WpdPack/Lib/x64"
-                "C:/WpdPack/Lib"
-        )
-
-        if(NPCAP_INCLUDE_DIR AND NPCAP_WPCAP_LIBRARY AND NPCAP_PACKET_LIBRARY)
+        if(NPCAP_INCLUDE_DIR AND NPCAP_WPCAP_LIBRARY)
             target_include_directories(Krysoboy PRIVATE "${NPCAP_INCLUDE_DIR}")
             target_link_libraries(Krysoboy PRIVATE
                 "${NPCAP_WPCAP_LIBRARY}"
-                "${NPCAP_PACKET_LIBRARY}"
                 ws2_32
             )
             target_compile_definitions(Krysoboy PRIVATE KRYSOBOY_WITH_PCAP=1)
