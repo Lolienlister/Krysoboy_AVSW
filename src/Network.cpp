@@ -540,8 +540,13 @@ bool preparePcapOutputPath(const std::string& input,
     }
 
     outputPath = std::filesystem::path(input);
-    if (outputPath.extension().empty())
+    const std::string extension = outputPath.extension().string();
+    if (extension.empty()) {
         outputPath += ".pcap";
+    } else if (extension != ".pcap" && extension != ".PCAP") {
+        error = "Используйте расширение .pcap для классического PCAP-файла.";
+        return false;
+    }
 
     std::error_code ec;
     const auto parent = outputPath.parent_path();
@@ -555,6 +560,10 @@ bool preparePcapOutputPath(const std::string& input,
     outputPath = std::filesystem::absolute(outputPath, ec);
     if (ec) {
         error = "Не удалось определить абсолютный путь к PCAP-файлу: " + ec.message();
+        return false;
+    }
+    if (!isAsciiPath(outputPath.string())) {
+        error = "Полный путь к PCAP-файлу содержит не-ASCII символы. Используйте каталог с латинским путём, например D:/AVSW/captures.";
         return false;
     }
 
