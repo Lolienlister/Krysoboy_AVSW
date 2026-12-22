@@ -5,6 +5,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cmath>
+#include <cctype>
+#include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -502,6 +505,81 @@ void printSummary(const CaptureSummary& summary, int durationSeconds) {
     std::cout << "===============================================\n";
 }
 
+
+std::string makeDefaultPcapPath() {
+    const std::time_t now = std::time(nullptr);
+    std::tm localTime{};
+#ifdef _WIN32
+    localtime_s(&localTime, &now);
+#else
+    localtime_r(&now, &localTime);
+#endif
+    std::ostringstream name;
+    name << "captures/network_capture_"
+         << std::put_time(&localTime, "%Y%m%d_%H%M%S")
+         << ".pcap";
+    return name.str();
+}
+
+bool isAsciiPath(const std::string& value) {
+    return std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+        return ch < 0x80;
+    });
+}
+
+bool preparePcapOutputPath(const std::string& input,
+                           std::filesystem::path& outputPath,
+                           std::string& error) {
+    if (input.empty()) {
+        error = "Не задан путь к PCAP-файлу.";
+        return false;
+    }
+    if (!isAsciiPath(input)) {
+        error = "Для имени PCAP-файла укажите путь без кириллицы (ASCII).";
+        return false;
+    }
+
+    outputPath = std::filesystem::path(input);
+    const std::string extension = outputPath.extension().string();
+    if (extension.empty()) {
+        outputPath += ".pcap";
+    } else if (extension != ".pcap" && extension != ".PCAP") {
+        error = "Используйте расширение .pcap для классического PCAP-файла.";
+        return false;
+    }
+
+    std::error_code ec;
+    const auto parent = outputPath.parent_path();
+    if (!parent.empty())
+        std::filesystem::create_directories(parent, ec);
+    if (ec) {
+        error = "Не удалось создать каталог для PCAP-файла: " + ec.message();
+        return false;
+    }
+
+    outputPath = std::filesystem::absolute(outputPath, ec);
+    if (ec) {
+        error = "Не удалось определить абсолютный путь к PCAP-файлу: " + ec.message();
+        return false;
+    }
+    if (!isAsciiPath(outputPath.string())) {
+        error = "Полный путь к PCAP-файлу содержит не-ASCII символы. Используйте каталог с латинским путём, например D:/AVSW/captures.";
+        return false;
+    }
+
+    const bool alreadyExists = std::filesystem::exists(outputPath, ec);
+    if (ec) {
+        error = "Не удалось проверить существование PCAP-файла: " + ec.message();
+        return false;
+    }
+    if (alreadyExists) {
+        error = "Файл уже существует. Выберите другое имя, чтобы не перезаписать захват.";
+        return false;
+    }
+
+    return true;
+}
+
 bool readInteger(const std::string& prompt, int minimum, int maximum,
                  int defaultValue, int& value) {
     std::cout << prompt;
@@ -571,12 +649,45 @@ void runCapture() {
                      5, 300, 30, durationSeconds))
         return;
 
+    std::string saveChoice;
+    std::cout << "Сохранить захват в файл PCAP? [Y/n]: ";
+    if (!std::getline(std::cin, saveChoice))
+        return;
+
+    std::transform(saveChoice.begin(), saveChoice.end(), saveChoice.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+    const bool saveToPcap =
+        saveChoice.empty() || saveChoice == "y" || saveChoice == "yes";
+
+    if (!saveToPcap && saveChoice != "n" && saveChoice != "no") {
+        std::cout << "Введите Y или N. Захват отменён.\n";
+        return;
+    }
+
+    std::filesystem::path pcapOutputPath;
+    if (saveToPcap) {
+        const std::string defaultPath = makeDefaultPcapPath();
+        std::cout << "Путь к PCAP-файлу [" << defaultPath << "]: ";
+        std::string requestedPath;
+        if (!std::getline(std::cin, requestedPath))
+            return;
+        if (requestedPath.empty())
+            requestedPath = defaultPath;
+
+        std::string pathError;
+        if (!preparePcapOutputPath(requestedPath, pcapOutputPath, pathError)) {
+            std::cout << "[!] " << pathError << '\n';
+            return;
+        }
+    }
+
     const auto& selectedInterface = interfaces[static_cast<std::size_t>(selected - 1)];
     std::cout << "\nНачинается захват на интерфейсе: "
               << selectedInterface.second << '\n'
               << "Режим: без promiscuous mode (не перехватываем чужой транзитный трафик).\n"
               << "Продолжительность: " << durationSeconds << " сек.\n"
-              << "Содержимое пакетов и PCAP-файлы не сохраняются.\n";
+              << "Сохранение PCAP: " << (saveToPcap ? "включено" : "отключено") << '\n';
 
     pcap_t* handle = pcap_open_live(
         selectedInterface.first.c_str(),
@@ -600,6 +711,20 @@ void runCapture() {
         return;
     }
 
+    pcap_dumper_t* pcapDumper = nullptr;
+    if (saveToPcap) {
+        pcapDumper = pcap_dump_open(handle, pcapOutputPath.string().c_str());
+        if (pcapDumper == nullptr) {
+            const char* error = pcap_geterr(handle);
+            std::cout << "Не удалось создать PCAP-файл: "
+                      << (error ? error : "неизвестная ошибка Npcap") << '\n';
+            pcap_close(handle);
+            return;
+        }
+        std::cout << "Запись PCAP: " << pcapOutputPath.string() << '\n';
+    }
+
+    std::uint64_t savedPackets = 0;
     CaptureSummary summary;
     std::string captureError;
     const auto started = std::chrono::steady_clock::now();
@@ -611,6 +736,11 @@ void runCapture() {
         const int status = pcap_next_ex(handle, &packetHeader, &packetData);
 
         if (status == 1 && packetHeader != nullptr && packetData != nullptr) {
+            if (pcapDumper != nullptr) {
+                pcap_dump(reinterpret_cast<u_char*>(pcapDumper),
+                          packetHeader, packetData);
+                ++savedPackets;
+            }
             inspectPacket(summary, packetData,
                 static_cast<std::size_t>(packetHeader->caplen),
                 static_cast<std::size_t>(packetHeader->len));
@@ -625,11 +755,30 @@ void runCapture() {
         }
     }
 
+    bool pcapFlushSucceeded = true;
+    if (pcapDumper != nullptr) {
+        if (pcap_dump_flush(pcapDumper) != 0) {
+            pcapFlushSucceeded = false;
+            const char* error = pcap_geterr(handle);
+            if (!captureError.empty()) captureError += "; ";
+            captureError += "ошибка записи PCAP: ";
+            captureError += error ? error : "не удалось сбросить буфер на диск";
+        }
+        pcap_dump_close(pcapDumper);
+        pcapDumper = nullptr;
+    }
+
     struct pcap_stat captureStats{};
     const bool hasStats = pcap_stats(handle, &captureStats) == 0;
     pcap_close(handle);
 
     std::cout << "\nЗахват завершён.\n";
+    if (saveToPcap) {
+        std::cout << "Сохранено пакетов в PCAP: " << savedPackets << '\n'
+                  << "Файл: " << pcapOutputPath.string() << '\n';
+        if (!pcapFlushSucceeded)
+            std::cout << "[!] Не удалось полностью сбросить PCAP-буфер на диск.\n";
+    }
     if (!captureError.empty())
         std::cout << "Предупреждение Npcap: " << captureError << '\n';
     if (hasStats)
