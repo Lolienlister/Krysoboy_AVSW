@@ -51,7 +51,7 @@ void printSignatureResult(const krysoboy::ScanResult& r) {
 void runSignatureModule() {
     std::cout << "\n========== МОДУЛЬ СИГНАТУРНОГО АНАЛИЗА ==========\n";
     const auto& dbPath = kDefaultSignatureDatabase;
-    std::cout << "Используется база сигнатур: " << dbPath.string() << '\\n';
+    std::cout << "Используется база сигнатур: " << dbPath.string() << '\n';
 
     krysoboy::SignatureAnalyzer analyzer;
     std::string error;
@@ -153,7 +153,7 @@ void runLoadTesting() {
     krysoboy::SignatureAnalyzer signatureAnalyzer;
     if (mode == 1) {
         const auto& dbPath = kDefaultSignatureDatabase;
-        std::cout << "Используется база сигнатур: " << dbPath.string() << '\\n';
+        std::cout << "Используется база сигнатур: " << dbPath.string() << '\n';
         std::string error;
         if (!signatureAnalyzer.loadDatabase(dbPath, error)) {
             std::cout << "Не удалось загрузить базу сигнатур: " << error << '\n';
