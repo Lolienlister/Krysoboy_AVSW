@@ -127,13 +127,12 @@ void runLoadTesting() {
     }
     if (mode != 1 && mode != 2) { std::cout << "Неверный пункт меню.\n"; return; }
 
-    std::string target;
-    std::cout << "Путь к тестовому файлу или каталогу: ";
-    std::getline(std::cin, target);
-    if (target.empty()) { std::cout << "Путь не задан.\n"; return; }
-    const auto targetPath = std::filesystem::u8path(target);
-    if (!std::filesystem::exists(targetPath)) {
-        std::cout << "Указанный путь не существует.\n";
+    const auto& targetPath = kDefaultTestDirectory;
+    std::cout << "Тестовый каталог: " << targetPath.string() << '\n';
+    if (!std::filesystem::exists(targetPath) ||
+        !std::filesystem::is_directory(targetPath)) {
+        std::cout << "Тестовый каталог не найден: " << targetPath.string() << '\n'
+                  << "Создайте корпус командой tools/benchmark/New-BenchmarkCorpus.ps1.\n";
         return;
     }
 
