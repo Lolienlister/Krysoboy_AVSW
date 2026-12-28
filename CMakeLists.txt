@@ -14,7 +14,7 @@ add_executable(Krysoboy
 target_include_directories(Krysoboy PRIVATE include)
 
 if(WIN32)
-    target_link_libraries(Krysoboy PRIVATE wintrust crypt32)
+    target_link_libraries(Krysoboy PRIVATE wintrust crypt32 psapi)
 
     option(KRYSOBOY_ENABLE_NPCAP "Enable live packet capture through Npcap" ON)
     set(NPCAP_SDK_ROOT "" CACHE PATH "Root directory of the Npcap SDK (for example C:/WpdPack)")
