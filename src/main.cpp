@@ -3,6 +3,7 @@
 #include "Network.hpp"
 #include <clocale>
 #include <chrono>
+#include <algorithm>
 #include <iomanip>
 #include <cstdint>
 #include <filesystem>
@@ -94,30 +95,30 @@ std::size_t getPathFileCount(const std::filesystem::path& path) {
 }
 
 void runLoadTesting() {
-    std::cout << "\\n========== НАГРУЗОЧНОЕ ТЕСТИРОВАНИЕ «КРЫСОБОЙ» ==========\\n"
-              << "1. Сигнатурное сканирование\\n"
-              << "2. Эвристическое сканирование\\n"
-              << "0. Возврат в главное меню\\n"
+    std::cout << "\n========== НАГРУЗОЧНОЕ ТЕСТИРОВАНИЕ «КРЫСОБОЙ» ==========\n"
+              << "1. Сигнатурное сканирование\n"
+              << "2. Эвристическое сканирование\n"
+              << "0. Возврат в главное меню\n"
               << "Выберите тест: ";
     int mode = -1;
     if (!(std::cin >> mode)) {
         if (std::cin.eof()) return;
         std::cin.clear();
-        std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\\n');
-        std::cout << "Ошибка ввода.\\n";
+        std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
+        std::cout << "Ошибка ввода.\n";
         return;
     }
-    std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\\n');
+    std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
     if (mode == 0) return;
-    if (mode != 1 && mode != 2) { std::cout << "Неверный пункт меню.\\n"; return; }
+    if (mode != 1 && mode != 2) { std::cout << "Неверный пункт меню.\n"; return; }
 
     std::string target;
     std::cout << "Путь к тестовому файлу или каталогу: ";
     std::getline(std::cin, target);
-    if (target.empty()) { std::cout << "Путь не задан.\\n"; return; }
+    if (target.empty()) { std::cout << "Путь не задан.\n"; return; }
     const auto targetPath = std::filesystem::u8path(target);
     if (!std::filesystem::exists(targetPath)) {
-        std::cout << "Указанный путь не существует.\\n";
+        std::cout << "Указанный путь не существует.\n";
         return;
     }
 
@@ -125,13 +126,13 @@ void runLoadTesting() {
     std::cout << "Количество повторов (1-20): ";
     if (!(std::cin >> repetitions)) {
         std::cin.clear();
-        std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\\n');
-        std::cout << "Ошибка ввода.\\n";
+        std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
+        std::cout << "Ошибка ввода.\n";
         return;
     }
-    std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\\n');
+    std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
     if (repetitions < 1 || repetitions > 20) {
-        std::cout << "Количество повторов должно быть от 1 до 20.\\n";
+        std::cout << "Количество повторов должно быть от 1 до 20.\n";
         return;
     }
 
@@ -143,18 +144,18 @@ void runLoadTesting() {
         if (dbPath.empty()) dbPath = "signatures.db";
         std::string error;
         if (!signatureAnalyzer.loadDatabase(std::filesystem::u8path(dbPath), error)) {
-            std::cout << "Не удалось загрузить базу сигнатур: " << error << '\\n';
+            std::cout << "Не удалось загрузить базу сигнатур: " << error << '\n';
             return;
         }
-        std::cout << "Загружено сигнатур: " << signatureAnalyzer.signatureCount() << '\\n';
+        std::cout << "Загружено сигнатур: " << signatureAnalyzer.signatureCount() << '\n';
     }
 
     const auto fileCount = getPathFileCount(targetPath);
     const auto totalBytes = getPathBytes(targetPath);
-    std::cout << "\\nТестовая нагрузка: " << fileCount << " файлов, "
+    std::cout << "\nТестовая нагрузка: " << fileCount << " файлов, "
               << std::fixed << std::setprecision(2)
-              << (static_cast<double>(totalBytes) / (1024.0 * 1024.0)) << " МиБ\\n"
-              << "Запуск теста...\\n";
+              << (static_cast<double>(totalBytes) / (1024.0 * 1024.0)) << " МиБ\n"
+              << "Запуск теста...\n";
 
     double totalSeconds = 0.0;
     double totalCpuPercent = 0.0;
@@ -171,14 +172,14 @@ void runLoadTesting() {
             scanned = result.scannedFiles;
             std::cout << "Повтор " << run << ": проверено " << scanned
                       << ", совпадений " << result.detectedFiles
-                      << ", пропущено " << result.skippedFiles << '\\n';
+                      << ", пропущено " << result.skippedFiles << '\n';
         } else {
             krysoboy::HeuristicAnalyzer analyzer;
             const auto result = analyzer.analyzePath(targetPath);
             scanned = result.scannedFiles;
             std::cout << "Повтор " << run << ": проверено " << scanned
                       << ", подозрительных " << result.suspiciousFiles
-                      << ", пропущено " << result.skippedFiles << '\\n';
+                      << ", пропущено " << result.skippedFiles << '\n';
         }
 
         const auto elapsed = std::chrono::steady_clock::now() - started;
@@ -208,24 +209,24 @@ void runLoadTesting() {
             std::cout << "; RAM: " << (memory.WorkingSetSize / (1024 * 1024))
                       << " МиБ; пик: " << (memory.PeakWorkingSetSize / (1024 * 1024)) << " МиБ";
         }
-        std::cout << '\\n';
+        std::cout << '\n';
     }
 
-    std::cout << "\\n========== ИТОГИ НАГРУЗОЧНОГО ТЕСТА ==========\\n"
-              << "Повторов: " << repetitions << '\\n'
-              << "Всего проверено файлов: " << totalScanned << '\\n'
-              << "Среднее время одного прохода: " << (totalSeconds / repetitions) << " с\\n"
-              << "Средняя загрузка CPU процесса: " << (totalCpuPercent / repetitions) << "%\\n";
+    std::cout << "\n========== ИТОГИ НАГРУЗОЧНОГО ТЕСТА ==========\n"
+              << "Повторов: " << repetitions << '\n'
+              << "Всего проверено файлов: " << totalScanned << '\n'
+              << "Среднее время одного прохода: " << (totalSeconds / repetitions) << " с\n"
+              << "Средняя загрузка CPU процесса: " << (totalCpuPercent / repetitions) << "%\n";
     if (totalSeconds > 0.0) {
         std::cout << "Средняя производительность: "
                   << (static_cast<double>(totalScanned) / totalSeconds) << " файлов/с; "
                   << (static_cast<double>(totalBytes) * repetitions / totalSeconds / (1024.0 * 1024.0))
-                  << " МиБ/с\\n";
+                  << " МиБ/с\n";
     }
     std::cout << "Примечание: CPU нормирован на суммарную мощность логических ядер; "
               << "RAM — снимок процесса после прохода и пик с момента запуска. "
-              << "Это не телеметрия всей системы.\\n"
-              << "================================================\\n";
+              << "Это не телеметрия всей системы.\n"
+              << "================================================\n";
 }
 
 void runHeuristicModule() {
@@ -281,6 +282,7 @@ int main() {
                   << "1. Сигнатурный анализ\n"
                   << "2. Эвристический анализ\n"
                   << "3. Анализ сетевого трафика\n"
+                  << "4. Нагрузочное тестирование и телеметрия\n"
                   << "0. Выход\n"
                   << "Выберите режим: ";
         int choice = -1;
