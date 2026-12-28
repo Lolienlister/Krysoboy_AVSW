@@ -126,6 +126,7 @@ struct CaptureSummary {
     std::map<std::string, std::uint64_t> udpPacketsBySource;
     std::map<std::string, DnsStats> dnsBySource;
     std::vector<std::string> packetSamples;
+    std::set<std::string> emittedRealtimeAlerts;
 };
 
 std::string endpointText(const Endpoint& endpoint) {
@@ -371,6 +372,63 @@ void inspectIpv6(CaptureSummary& summary, const unsigned char* packet,
 
     inspectTransport(summary, packet, cursor, endOffset, sourceIp,
                      destinationIp, nextHeader, capturedLength, wireLength);
+}
+
+void emitRealtimeThreatAlerts(CaptureSummary& summary, double elapsedSeconds) {
+    auto emitOnce = [&](const std::string& key, const std::string& message) {
+        if (summary.emittedRealtimeAlerts.insert(key).second) {
+            std::cout << "\\n[REAL-TIME УГРОЗА] " << message << '\\n';
+            std::cout << "[REAL-TIME] Событие требует проверки; это эвристический индикатор, не доказательство атаки.\\n";
+            std::cout.flush();
+        }
+    };
+
+    for (const auto& entry : summary.synPortsBySource) {
+        if (entry.second.size() >= 20) {
+            emitOnce("tcp-ports:" + entry.first,
+                "Возможное сканирование TCP-портов: источник " + entry.first +
+                " обратился к " + std::to_string(entry.second.size()) +
+                " различным портам.");
+        }
+    }
+
+    for (const auto& entry : summary.synTargetsBySource) {
+        if (entry.second.size() >= 50) {
+            emitOnce("tcp-targets:" + entry.first,
+                "Высокая активность TCP SYN: источник " + entry.first +
+                " обратился к " + std::to_string(entry.second.size()) +
+                " различным адресам/портам.");
+        }
+    }
+
+    for (const auto& entry : summary.dnsBySource) {
+        const auto& dns = entry.second;
+        if (dns.maximumNameLength >= 120) {
+            emitOnce("dns-long:" + entry.first,
+                "Обнаружено очень длинное DNS-имя от источника " + entry.first +
+                " (длина до " + std::to_string(dns.maximumNameLength) +
+                " символов); возможный признак DNS-туннелирования.");
+        }
+        if (dns.suspiciousQueries >= 5) {
+            emitOnce("dns-repeated:" + entry.first,
+                "Зафиксировано не менее пяти подозрительных DNS-запросов от источника " +
+                entry.first + "; возможный признак DNS-туннелирования.");
+        }
+    }
+
+    if (elapsedSeconds >= 1.0) {
+        const auto threshold = static_cast<std::uint64_t>(elapsedSeconds * 250.0);
+        for (const auto& entry : summary.udpPacketsBySource) {
+            if (entry.second >= threshold) {
+                std::ostringstream message;
+                message << "Высокая UDP-активность от источника " << entry.first
+                        << ": " << entry.second << " пакетов за "
+                        << std::fixed << std::setprecision(1) << elapsedSeconds
+                        << " с (порог около 250 пакетов/с).";
+                emitOnce("udp-rate:" + entry.first, message.str());
+            }
+        }
+    }
 }
 
 std::string formatLivePacketLine(const unsigned char* packet,
@@ -824,6 +882,7 @@ void runCapture() {
             inspectPacket(summary, packetData,
                 static_cast<std::size_t>(packetHeader->caplen),
                 static_cast<std::size_t>(packetHeader->len));
+            emitRealtimeThreatAlerts(summary, elapsed);
         } else if (status == 0) {
             continue;
         } else if (status == PCAP_ERROR_BREAK) {
