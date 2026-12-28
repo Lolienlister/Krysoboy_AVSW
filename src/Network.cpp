@@ -23,6 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <Windows.h>
+#include <Psapi.h>
 #endif
 #include <pcap.h>
 #endif
