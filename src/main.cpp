@@ -17,6 +17,18 @@
 #include <string>
 
 namespace {
+#ifndef KRYSOBOY_DEFAULT_TEST_DIR
+#define KRYSOBOY_DEFAULT_TEST_DIR "benchmark-data/small_100"
+#endif
+#ifndef KRYSOBOY_DEFAULT_SIGNATURE_DB
+#define KRYSOBOY_DEFAULT_SIGNATURE_DB "signatures.db"
+#endif
+
+const std::filesystem::path kDefaultTestDirectory =
+    std::filesystem::u8path(KRYSOBOY_DEFAULT_TEST_DIR);
+const std::filesystem::path kDefaultSignatureDatabase =
+    std::filesystem::u8path(KRYSOBOY_DEFAULT_SIGNATURE_DB);
+
 void printSignatureResult(const krysoboy::ScanResult& r) {
     std::cout << "\n========== РЕЗУЛЬТАТ СИГНАТУРНОГО СКАНИРОВАНИЯ ==========\n"
               << "Проверено файлов: " << r.scannedFiles << '\n'
@@ -38,14 +50,12 @@ void printSignatureResult(const krysoboy::ScanResult& r) {
 
 void runSignatureModule() {
     std::cout << "\n========== МОДУЛЬ СИГНАТУРНОГО АНАЛИЗА ==========\n";
-    std::string dbPath;
-    std::cout << "Путь к базе сигнатур [signatures.db]: ";
-    std::getline(std::cin, dbPath);
-    if (dbPath.empty()) dbPath = "signatures.db";
+    const auto& dbPath = kDefaultSignatureDatabase;
+    std::cout << "Используется база сигнатур: " << dbPath.string() << '\n';
 
     krysoboy::SignatureAnalyzer analyzer;
     std::string error;
-    if (!analyzer.loadDatabase(std::filesystem::u8path(dbPath), error)) {
+    if (!analyzer.loadDatabase(dbPath, error)) {
         std::cout << "\nОшибка: " << error
                   << "\nФормат записи: SHA256|Имя угрозы|Описание\n";
         return;
@@ -117,13 +127,12 @@ void runLoadTesting() {
     }
     if (mode != 1 && mode != 2) { std::cout << "Неверный пункт меню.\n"; return; }
 
-    std::string target;
-    std::cout << "Путь к тестовому файлу или каталогу: ";
-    std::getline(std::cin, target);
-    if (target.empty()) { std::cout << "Путь не задан.\n"; return; }
-    const auto targetPath = std::filesystem::u8path(target);
-    if (!std::filesystem::exists(targetPath)) {
-        std::cout << "Указанный путь не существует.\n";
+    const auto& targetPath = kDefaultTestDirectory;
+    std::cout << "Тестовый каталог: " << targetPath.string() << '\n';
+    if (!std::filesystem::exists(targetPath) ||
+        !std::filesystem::is_directory(targetPath)) {
+        std::cout << "Тестовый каталог не найден: " << targetPath.string() << '\n'
+                  << "Создайте корпус командой tools/benchmark/New-BenchmarkCorpus.ps1.\n";
         return;
     }
 
@@ -143,12 +152,10 @@ void runLoadTesting() {
 
     krysoboy::SignatureAnalyzer signatureAnalyzer;
     if (mode == 1) {
-        std::string dbPath;
-        std::cout << "Путь к базе сигнатур [signatures.db]: ";
-        std::getline(std::cin, dbPath);
-        if (dbPath.empty()) dbPath = "signatures.db";
+        const auto& dbPath = kDefaultSignatureDatabase;
+        std::cout << "Используется база сигнатур: " << dbPath.string() << '\n';
         std::string error;
-        if (!signatureAnalyzer.loadDatabase(std::filesystem::u8path(dbPath), error)) {
+        if (!signatureAnalyzer.loadDatabase(dbPath, error)) {
             std::cout << "Не удалось загрузить базу сигнатур: " << error << '\n';
             return;
         }
@@ -197,7 +204,8 @@ void runLoadTesting() {
         ua.LowPart = userAfter.dwLowDateTime; ua.HighPart = userAfter.dwHighDateTime;
         const double cpuSeconds = static_cast<double>((ka.QuadPart - kb.QuadPart) +
                                                        (ua.QuadPart - ub.QuadPart)) / 10000000.0;
-        const DWORD processors = (std::max)(1u, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+        DWORD processors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        if (processors == 0) processors = 1;
         const double cpuPercent = seconds > 0.0
             ? (cpuSeconds / seconds) * 100.0 / static_cast<double>(processors) : 0.0;
         PROCESS_MEMORY_COUNTERS_EX memory{};
