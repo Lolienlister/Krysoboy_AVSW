@@ -1152,4 +1152,14 @@ void runNetworkAnalysis() {
 #endif
 }
 
+void runNetworkBenchmark() {
+#ifndef KRYSOBOY_WITH_PCAP
+    std::cout << "\nСинтетический сетевой тест требует сборки с Npcap SDK, "
+                 "поскольку использует общий парсер сетевого модуля.\n"
+              << "Укажите -DNPCAP_SDK_ROOT при конфигурации CMake.\n";
+#else
+    runSyntheticNetworkBenchmark();
+#endif
+}
+
 } // namespace krysoboy
