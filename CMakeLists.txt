@@ -13,6 +13,16 @@ add_executable(Krysoboy
 )
 target_include_directories(Krysoboy PRIVATE include)
 
+# Stable runtime paths: independent of Visual Studio's working directory.
+file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/benchmark-data/small_100"
+     KRYSOBOY_DEFAULT_TEST_DIR)
+file(TO_CMAKE_PATH "${CMAKE_CURRENT_BINARY_DIR}/signatures.db"
+     KRYSOBOY_DEFAULT_SIGNATURE_DB)
+target_compile_definitions(Krysoboy PRIVATE
+    KRYSOBOY_DEFAULT_TEST_DIR="${KRYSOBOY_DEFAULT_TEST_DIR}"
+    KRYSOBOY_DEFAULT_SIGNATURE_DB="${KRYSOBOY_DEFAULT_SIGNATURE_DB}"
+)
+
 if(WIN32)
     target_link_libraries(Krysoboy PRIVATE wintrust crypt32 psapi)
 
