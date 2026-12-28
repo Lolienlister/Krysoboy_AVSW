@@ -17,6 +17,18 @@
 #include <string>
 
 namespace {
+#ifndef KRYSOBOY_DEFAULT_TEST_DIR
+#define KRYSOBOY_DEFAULT_TEST_DIR "benchmark-data/small_100"
+#endif
+#ifndef KRYSOBOY_DEFAULT_SIGNATURE_DB
+#define KRYSOBOY_DEFAULT_SIGNATURE_DB "signatures.db"
+#endif
+
+const std::filesystem::path kDefaultTestDirectory =
+    std::filesystem::u8path(KRYSOBOY_DEFAULT_TEST_DIR);
+const std::filesystem::path kDefaultSignatureDatabase =
+    std::filesystem::u8path(KRYSOBOY_DEFAULT_SIGNATURE_DB);
+
 void printSignatureResult(const krysoboy::ScanResult& r) {
     std::cout << "\n========== РЕЗУЛЬТАТ СИГНАТУРНОГО СКАНИРОВАНИЯ ==========\n"
               << "Проверено файлов: " << r.scannedFiles << '\n'
@@ -38,14 +50,12 @@ void printSignatureResult(const krysoboy::ScanResult& r) {
 
 void runSignatureModule() {
     std::cout << "\n========== МОДУЛЬ СИГНАТУРНОГО АНАЛИЗА ==========\n";
-    std::string dbPath;
-    std::cout << "Путь к базе сигнатур [signatures.db]: ";
-    std::getline(std::cin, dbPath);
-    if (dbPath.empty()) dbPath = "signatures.db";
+    const auto& dbPath = kDefaultSignatureDatabase;
+    std::cout << "Используется база сигнатур: " << dbPath.string() << '\\n';
 
     krysoboy::SignatureAnalyzer analyzer;
     std::string error;
-    if (!analyzer.loadDatabase(std::filesystem::u8path(dbPath), error)) {
+    if (!analyzer.loadDatabase(dbPath, error)) {
         std::cout << "\nОшибка: " << error
                   << "\nФормат записи: SHA256|Имя угрозы|Описание\n";
         return;
@@ -143,12 +153,10 @@ void runLoadTesting() {
 
     krysoboy::SignatureAnalyzer signatureAnalyzer;
     if (mode == 1) {
-        std::string dbPath;
-        std::cout << "Путь к базе сигнатур [signatures.db]: ";
-        std::getline(std::cin, dbPath);
-        if (dbPath.empty()) dbPath = "signatures.db";
+        const auto& dbPath = kDefaultSignatureDatabase;
+        std::cout << "Используется база сигнатур: " << dbPath.string() << '\\n';
         std::string error;
-        if (!signatureAnalyzer.loadDatabase(std::filesystem::u8path(dbPath), error)) {
+        if (!signatureAnalyzer.loadDatabase(dbPath, error)) {
             std::cout << "Не удалось загрузить базу сигнатур: " << error << '\n';
             return;
         }
