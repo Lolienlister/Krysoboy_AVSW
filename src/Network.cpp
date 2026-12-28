@@ -726,6 +726,212 @@ bool readInteger(const std::string& prompt, int minimum, int maximum,
     }
 }
 
+
+void writeBe16(std::vector<unsigned char>& packet, std::size_t offset,
+               std::uint16_t value) {
+    packet[offset] = static_cast<unsigned char>((value >> 8U) & 0xFFU);
+    packet[offset + 1] = static_cast<unsigned char>(value & 0xFFU);
+}
+
+std::vector<unsigned char> makeSyntheticPacket(std::uint64_t index, int kind) {
+    // Ethernet + IPv4 + TCP/UDP. Checksums are intentionally omitted because
+    // packets are fed directly to the parser and are never transmitted.
+    const bool tcp = kind == 1 || kind == 2;
+    const bool dns = kind == 3;
+    const std::size_t transportLength = tcp ? 20U : 8U;
+    const std::size_t dnsLength = dns ? 12U + 1U + 26U + 1U + 26U + 1U + 4U : 0U;
+    const std::size_t totalLength = 14U + 20U + transportLength + dnsLength;
+    std::vector<unsigned char> packet(totalLength, 0);
+
+    // Ethernet II, locally administered synthetic MAC addresses.
+    packet[0] = 0x02; packet[5] = 0x02;
+    packet[6] = 0x02; packet[11] = 0x01;
+    writeBe16(packet, 12, 0x0800);
+
+    const std::size_t ip = 14;
+    packet[ip] = 0x45;
+    writeBe16(packet, ip + 2, static_cast<std::uint16_t>(totalLength - 14U));
+    packet[ip + 8] = 64;
+    packet[ip + 9] = tcp ? 6 : 17;
+    packet[ip + 12] = 10; packet[ip + 15] = 1;
+    packet[ip + 16] = 10; packet[ip + 19] = 2;
+
+    const std::size_t transport = ip + 20;
+    const std::uint16_t sourcePort = static_cast<std::uint16_t>(40000U + (index % 20000U));
+    const std::uint16_t destinationPort = kind == 3 ? 53 :
+        (kind == 2 ? static_cast<std::uint16_t>(1000U + (index % 50000U)) : 443);
+
+    writeBe16(packet, transport, sourcePort);
+    writeBe16(packet, transport + 2, destinationPort);
+
+    if (tcp) {
+        packet[transport + 12] = 0x50; // 20-byte TCP header
+        packet[transport + 13] = kind == 2 ? 0x02 : 0x10; // SYN scan or ACK
+    } else {
+        writeBe16(packet, transport + 4,
+                  static_cast<std::uint16_t>(transportLength + dnsLength));
+        if (dns) {
+            const std::size_t dnsOffset = transport + 8;
+            writeBe16(packet, dnsOffset, static_cast<std::uint16_t>(index));
+            writeBe16(packet, dnsOffset + 2, 0x0100); // standard query
+            writeBe16(packet, dnsOffset + 4, 1);      // one question
+            std::size_t cursor = dnsOffset + 12;
+            packet[cursor++] = 26;
+            for (std::size_t j = 0; j < 26; ++j)
+                packet[cursor++] = static_cast<unsigned char>('a' + ((j * 7U + index) % 26U));
+            packet[cursor++] = 26;
+            for (std::size_t j = 0; j < 26; ++j)
+                packet[cursor++] = static_cast<unsigned char>('a' + ((j * 11U + index * 3U) % 26U));
+            packet[cursor++] = 0;
+            writeBe16(packet, cursor, 1);     // A
+            writeBe16(packet, cursor + 2, 1); // IN
+        }
+    }
+    return packet;
+}
+
+bool readBenchmarkInteger(const std::string& prompt, int minimum, int maximum,
+                          int defaultValue, int& value) {
+    std::cout << prompt;
+    std::string line;
+    if (!std::getline(std::cin, line)) return false;
+    if (line.empty()) { value = defaultValue; return true; }
+    try {
+        std::size_t used = 0;
+        const int parsed = std::stoi(line, &used);
+        if (used != line.size() || parsed < minimum || parsed > maximum) {
+            std::cout << "Введите число от " << minimum << " до " << maximum << ".\n";
+            return false;
+        }
+        value = parsed;
+        return true;
+    } catch (...) {
+        std::cout << "Некорректное число.\n";
+        return false;
+    }
+}
+
+void runSyntheticNetworkBenchmark() {
+    std::cout
+        << "\n========== СИНТЕТИЧЕСКОЕ ТЕСТИРОВАНИЕ СЕТЕВОГО АНАЛИЗАТОРА ==========\n"
+        << "Пакеты не отправляются в сеть: генератор передаёт Ethernet-кадры\n"
+        << "непосредственно тому же inspectPacket(), который используется захватом.\n\n"
+        << "1. Обычный TCP ACK\n"
+        << "2. TCP SYN на разные порты (проверка эвристики сканирования)\n"
+        << "3. DNS-запросы с длинными высокоэнтропийными именами\n"
+        << "4. UDP-пакеты\n"
+        << "5. Смешанный профиль\n";
+    int scenario = 5;
+    if (!readBenchmarkInteger("Профиль [5]: ", 1, 5, 5, scenario)) return;
+
+    int packetCount = 100000;
+    if (!readBenchmarkInteger("Количество пакетов [100000, 1000-1000000]: ",
+                              1000, 1000000, 100000, packetCount)) return;
+    int repetitions = 1;
+    if (!readBenchmarkInteger("Количество повторов [1, 1-10]: ",
+                              1, 10, 1, repetitions)) return;
+
+    std::cout << "\nТест запущен. Генерация и разбор выполняются в одном потоке.\n";
+    std::uint64_t grandProcessed = 0;
+    double totalSeconds = 0.0;
+    double totalCpuPercent = 0.0;
+    double lastMemoryMb = 0.0;
+
+    for (int run = 1; run <= repetitions; ++run) {
+        CaptureSummary summary;
+#ifdef _WIN32
+        FILETIME creation{}, exitTime{}, kernelBefore{}, userBefore{};
+        FILETIME creationAfter{}, exitAfter{}, kernelAfter{}, userAfter{};
+        GetProcessTimes(GetCurrentProcess(), &creation, &exitTime, &kernelBefore, &userBefore);
+#endif
+        const auto started = std::chrono::steady_clock::now();
+        for (int i = 0; i < packetCount; ++i) {
+            int kind = 1;
+            switch (scenario) {
+            case 1: kind = 1; break;
+            case 2: kind = 2; break;
+            case 3: kind = 3; break;
+            case 4: kind = 4; break;
+            default:
+                switch (i % 4) {
+                case 0: kind = 1; break;
+                case 1: kind = 2; break;
+                case 2: kind = 3; break;
+                default: kind = 4; break;
+                }
+                break;
+            }
+            const auto packet = makeSyntheticPacket(static_cast<std::uint64_t>(i), kind);
+            inspectPacket(summary, packet.data(), packet.size(), packet.size());
+        }
+        const auto finished = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(finished - started).count();
+        const double safeSeconds = (std::max)(seconds, 0.000001);
+        emitRealtimeThreatAlerts(summary, (std::max)(1.0, seconds));
+
+        double cpuPercent = 0.0;
+#ifdef _WIN32
+        GetProcessTimes(GetCurrentProcess(), &creationAfter, &exitAfter, &kernelAfter, &userAfter);
+        ULARGE_INTEGER kb{}, ka{}, ub{}, ua{};
+        kb.LowPart = kernelBefore.dwLowDateTime; kb.HighPart = kernelBefore.dwHighDateTime;
+        ka.LowPart = kernelAfter.dwLowDateTime; ka.HighPart = kernelAfter.dwHighDateTime;
+        ub.LowPart = userBefore.dwLowDateTime; ub.HighPart = userBefore.dwHighDateTime;
+        ua.LowPart = userAfter.dwLowDateTime; ua.HighPart = userAfter.dwHighDateTime;
+        const double cpuSeconds = static_cast<double>((ka.QuadPart - kb.QuadPart) +
+                                                       (ua.QuadPart - ub.QuadPart)) / 10000000.0;
+        DWORD processors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        if (processors == 0) processors = 1;
+        cpuPercent = (cpuSeconds / safeSeconds) * 100.0 / static_cast<double>(processors);
+        PROCESS_MEMORY_COUNTERS_EX memory{};
+        memory.cb = sizeof(memory);
+        if (GetProcessMemoryInfo(GetCurrentProcess(),
+                reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory))) {
+            lastMemoryMb = static_cast<double>(memory.WorkingSetSize) / (1024.0 * 1024.0);
+        }
+#endif
+        const double pps = static_cast<double>(summary.packets) / safeSeconds;
+        const double mbps = (static_cast<double>(summary.wireBytes) * 8.0) /
+                            safeSeconds / 1000000.0;
+        grandProcessed += summary.packets;
+        totalSeconds += seconds;
+        totalCpuPercent += cpuPercent;
+
+        std::cout << "\nПовтор " << run << ":\n"
+                  << "  Создано / обработано: " << packetCount << " / " << summary.packets << '\n'
+                  << "  TCP: " << summary.tcpPackets << "; UDP: " << summary.udpPackets
+                  << "; DNS: " << summary.dnsQueries << '\n'
+                  << "  Обнаружено индикаторов: ";
+        printFindings(summary, (std::max)(1, static_cast<int>(std::ceil(seconds))));
+        std::cout << "  Время генерации + анализа: " << std::fixed << std::setprecision(4)
+                  << seconds << " с\n"
+                  << "  Производительность анализатора: " << std::setprecision(0)
+                  << pps << " пакетов/с\n"
+                  << "  Условная скорость потока: " << std::setprecision(2)
+                  << mbps << " Мбит/с\n"
+                  << "  CPU процесса: " << cpuPercent
+                  << "% от общей мощности логических ядер\n";
+#ifdef _WIN32
+        std::cout << "  Working Set: " << lastMemoryMb << " МиБ\n";
+#endif
+        std::cout << "  TCP-потоков: " << summary.flows.size() << '\n';
+    }
+
+    std::cout << "\n========== ИТОГИ СИНТЕТИЧЕСКОГО ТЕСТА ==========\n"
+              << "Повторов: " << repetitions << '\n'
+              << "Обработано пакетов: " << grandProcessed << '\n'
+              << "Среднее время прохода: " << (totalSeconds / repetitions) << " с\n"
+              << "Средняя скорость: "
+              << (totalSeconds > 0.0 ? static_cast<double>(grandProcessed) / totalSeconds : 0.0)
+              << " пакетов/с\n"
+              << "Средняя загрузка CPU: " << (totalCpuPercent / repetitions) << "%\n";
+#ifdef _WIN32
+    std::cout << "Последний Working Set: " << lastMemoryMb << " МиБ\n";
+#endif
+    std::cout << "Важно: измерение включает создание пакетов и их анализ; "
+                 "это end-to-end показатель программного конвейера, а не только парсера.\n"
+              << "================================================\n";
+}
+
 void runCapture() {
 #ifdef _WIN32
     if (!prepareNpcapDllPath()) {
