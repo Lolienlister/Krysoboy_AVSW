@@ -373,6 +373,69 @@ void inspectIpv6(CaptureSummary& summary, const unsigned char* packet,
                      destinationIp, nextHeader, capturedLength, wireLength);
 }
 
+std::string formatLivePacketLine(const unsigned char* packet,
+                                   std::size_t capturedLength,
+                                   std::size_t wireLength) {
+    if (capturedLength < 14) return "короткий Ethernet-кадр";
+
+    std::size_t offset = 14;
+    std::uint16_t etherType = readBe16(packet + 12);
+    for (unsigned int depth = 0; depth < 2 &&
+         (etherType == 0x8100U || etherType == 0x88A8U || etherType == 0x9100U);
+         ++depth) {
+        if (capturedLength - offset < 4) return "повреждённый VLAN-кадр";
+        etherType = readBe16(packet + offset + 2);
+        offset += 4;
+    }
+
+    std::ostringstream line;
+    if (etherType == 0x0806U) {
+        line << "ARP";
+    } else if (etherType == 0x0800U) {
+        if (capturedLength - offset < 20) return "IPv4: неполный заголовок";
+        const unsigned int ihl = (packet[offset] & 0x0FU) * 4U;
+        if (ihl < 20U || capturedLength - offset < ihl)
+            return "IPv4: некорректный заголовок";
+        const std::string source = ipv4ToString(packet + offset + 12);
+        const std::string destination = ipv4ToString(packet + offset + 16);
+        const unsigned int protocol = packet[offset + 9];
+        line << "IPv4 ";
+        if (protocol == 6U || protocol == 17U) {
+            if (capturedLength - offset >= ihl + 4U) {
+                line << (protocol == 6U ? "TCP " : "UDP ")
+                     << source << ':' << readBe16(packet + offset + ihl)
+                     << " -> " << destination << ':'
+                     << readBe16(packet + offset + ihl + 2U);
+            } else {
+                line << (protocol == 6U ? "TCP " : "UDP ")
+                     << source << " -> " << destination;
+            }
+        } else {
+            line << "proto=" << protocol << ' ' << source << " -> " << destination;
+        }
+    } else if (etherType == 0x86DDU) {
+        if (capturedLength - offset < 40) return "IPv6: неполный заголовок";
+        const std::string source = ipv6ToString(packet + offset + 8);
+        const std::string destination = ipv6ToString(packet + offset + 24);
+        const unsigned int nextHeader = packet[offset + 6];
+        line << "IPv6 ";
+        if ((nextHeader == 6U || nextHeader == 17U) &&
+            capturedLength - offset >= 44U) {
+            line << (nextHeader == 6U ? "TCP " : "UDP ")
+                 << '[' << source << "]:" << readBe16(packet + offset + 40U)
+                 << " -> [" << destination << "]:"
+                 << readBe16(packet + offset + 42U);
+        } else {
+            line << "next-header=" << nextHeader
+                 << " [" << source << "] -> [" << destination << ']';
+        }
+    } else {
+        line << "EtherType=0x" << std::hex << etherType;
+    }
+    line << " | " << wireLength << " байт";
+    return line.str();
+}
+
 void inspectPacket(CaptureSummary& summary, const unsigned char* packet,
                    std::size_t capturedLength, std::size_t wireLength) {
     ++summary.packets;
@@ -729,6 +792,11 @@ void runCapture() {
     std::string captureError;
     const auto started = std::chrono::steady_clock::now();
     const auto duration = std::chrono::seconds(durationSeconds);
+    std::uint64_t displayedPackets = 0;
+
+    std::cout << "\n========== ПАКЕТЫ В РЕАЛЬНОМ ВРЕМЕНИ ==========\n"
+              << "Формат: время | протокол | источник -> назначение | размер\n";
+    std::cout.flush();
 
     while (std::chrono::steady_clock::now() - started < duration) {
         struct pcap_pkthdr* packetHeader = nullptr;
@@ -736,6 +804,18 @@ void runCapture() {
         const int status = pcap_next_ex(handle, &packetHeader, &packetData);
 
         if (status == 1 && packetHeader != nullptr && packetData != nullptr) {
+            ++displayedPackets;
+            const auto elapsed = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - started).count();
+            std::cout << '[' << std::setw(7) << std::setfill('0')
+                      << displayedPackets << std::setfill(' ') << "] +"
+                      << std::fixed << std::setprecision(3) << elapsed << "s | "
+                      << formatLivePacketLine(packetData,
+                          static_cast<std::size_t>(packetHeader->caplen),
+                          static_cast<std::size_t>(packetHeader->len))
+                      << '\n';
+            std::cout.flush();
+
             if (pcapDumper != nullptr) {
                 pcap_dump(reinterpret_cast<u_char*>(pcapDumper),
                           packetHeader, packetData);
@@ -772,7 +852,8 @@ void runCapture() {
     const bool hasStats = pcap_stats(handle, &captureStats) == 0;
     pcap_close(handle);
 
-    std::cout << "\nЗахват завершён.\n";
+    std::cout << "\nЗахват завершён.\n"
+              << "Пакетов выведено в реальном времени: " << displayedPackets << '\n';
     if (saveToPcap) {
         std::cout << "Сохранено пакетов в PCAP: " << savedPackets << '\n'
                   << "Файл: " << pcapOutputPath.string() << '\n';
