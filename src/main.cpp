@@ -197,7 +197,8 @@ void runLoadTesting() {
         ua.LowPart = userAfter.dwLowDateTime; ua.HighPart = userAfter.dwHighDateTime;
         const double cpuSeconds = static_cast<double>((ka.QuadPart - kb.QuadPart) +
                                                        (ua.QuadPart - ub.QuadPart)) / 10000000.0;
-        const DWORD processors = (std::max)(1u, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+        DWORD processors = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        if (processors == 0) processors = 1;
         const double cpuPercent = seconds > 0.0
             ? (cpuSeconds / seconds) * 100.0 / static_cast<double>(processors) : 0.0;
         PROCESS_MEMORY_COUNTERS_EX memory{};
