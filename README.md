@@ -97,3 +97,26 @@
 ## Лицензия
 
 Лицензия пока не назначена. До её добавления права на использование и распространение исходного кода остаются у правообладателя.
+
+
+## Benchmarking and resource telemetry (Windows)
+
+The scripts in \`tools/benchmark/\` provide repeatable, inert workloads and process/system telemetry. They do not claim antivirus detection accuracy and do not run malware.
+
+1. Generate synthetic files:
+   \`powershell -ExecutionPolicy Bypass -File .\\tools\\benchmark\\New-BenchmarkCorpus.ps1\`
+2. Record an idle baseline for 60 seconds with Krysoboy closed:
+   \`powershell -ExecutionPolicy Bypass -File .\\tools\\benchmark\\Measure-Krysoboy.ps1 -DurationSeconds 60\`
+3. For each AVSW mode, start the collector first, then launch Krysoboy and perform exactly one workload before the collector ends:
+   \`powershell -ExecutionPolicy Bypass -File .\\tools\\benchmark\\Measure-Krysoboy.ps1 -DurationSeconds 180\`
+   The collector samples every second. Start the selected mode immediately after the collector says it is ready.
+4. Signature test: select menu item 1, use \`signatures.db\`, and scan one generated corpus directory (e.g. \`benchmark-data\\small_1000\`). Repeat for each corpus size and the large-file set.
+5. Heuristic test: select menu item 2, then item 1, and scan the same corpus directories. Repeat each workload at least three times.
+6. Network test: select menu item 3 and capture for 60–120 seconds while generating ordinary, authorized traffic on the test PC. Record the chosen interface and whether PCAP saving and per-packet console output were enabled. Do not generate traffic against third-party systems.
+7. Keep each run's CSV/JSON in a separate folder/name so modes and test sizes are not mixed. Record build type (Release), commit SHA, Windows version, CPU model, RAM, Npcap version, interface, and workload.
+
+The telemetry CSV contains timestamp, process CPU percentage (normalized to total logical CPU capacity), system CPU, working set/private bytes, threads, handles, process I/O rates, and system-wide network interface rates. Network rates are system-wide, not attributable to Krysoboy. The JSON summary reports average/peak CPU and RAM. Run a no-Krysoboy baseline separately; subtracting baseline system CPU can help estimate incremental load but is not a substitute for controlled repeated measurements.
+
+Recommended report metrics: elapsed scan time, files/s, MiB/s, CPU average/peak, RAM average/peak, disk read/write throughput, network throughput, and packet capture loss if Npcap reports it. Current CLI output does not expose a machine-readable scan duration or bytes processed, so record start/end times and corpus totals manually until dedicated benchmark instrumentation is added. Do not present synthetic workload results as general real-world antivirus performance.
+
+Run PowerShell scripts only on a trusted local test directory. The generated corpus is safe inert data. Network capture may include sensitive traffic; keep PCAP files local.
