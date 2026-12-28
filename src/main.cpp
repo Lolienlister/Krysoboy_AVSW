@@ -98,6 +98,7 @@ void runLoadTesting() {
     std::cout << "\n========== НАГРУЗОЧНОЕ ТЕСТИРОВАНИЕ «КРЫСОБОЙ» ==========\n"
               << "1. Сигнатурное сканирование\n"
               << "2. Эвристическое сканирование\n"
+              << "3. Синтетическое тестирование сетевого анализатора\n"
               << "0. Возврат в главное меню\n"
               << "Выберите тест: ";
     int mode = -1;
@@ -110,6 +111,10 @@ void runLoadTesting() {
     }
     std::cin.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
     if (mode == 0) return;
+    if (mode == 3) {
+        krysoboy::runNetworkBenchmark();
+        return;
+    }
     if (mode != 1 && mode != 2) { std::cout << "Неверный пункт меню.\n"; return; }
 
     std::string target;
