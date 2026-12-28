@@ -6,4 +6,7 @@ namespace krysoboy {
 // the function reports that live capture support is unavailable.
 void runNetworkAnalysis();
 
+// Synthetic offline benchmark; generated frames are never transmitted.
+void runNetworkBenchmark();
+
 } // namespace krysoboy
