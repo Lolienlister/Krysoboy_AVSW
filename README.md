@@ -101,6 +101,8 @@
 
 ## Benchmarking and resource telemetry (Windows)
 
+The main application menu includes **4. Нагрузочное тестирование и телеметрия**. It runs repeated signature or heuristic scans against a selected file/directory and reports elapsed time, files/s, MiB/s, process CPU utilization, current working set, and peak working set. Choose 1 or 2 in the submenu, provide a test path and 1–20 repetitions. The test uses the same scan implementations as the normal application modes; it does not generate synthetic files automatically. Use the corpus generator below to prepare safe test data.
+
 The scripts in \`tools/benchmark/\` provide repeatable, inert workloads and process/system telemetry. They do not claim antivirus detection accuracy and do not run malware.
 
 1. Generate synthetic files:
